@@ -33,3 +33,12 @@ COLLECTION_NAME = os.getenv(
     "COLLECTION_NAME",
     "enterprise_knowledge"
 )
+
+# Optional evaluation endpoint.
+# Disabled by default to prevent accidental exposure of retrieved context.
+ENABLE_EVALUATION_ENDPOINT = (
+    os.getenv("ENABLE_EVALUATION_ENDPOINT", "false").lower() == "true"
+)
+
+# Secret key required when the evaluation endpoint is enabled.
+EVALUATION_API_KEY = os.getenv("EVALUATION_API_KEY", "")

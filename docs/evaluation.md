@@ -38,6 +38,70 @@ flowchart TD
 
 The runner is `app/evaluate_retrieval.py`; metric functions are in `app/evaluation.py`.
 
+## Protected evaluation endpoint
+
+The API also exposes `POST /evaluate` for an external evaluation client, such as a Project 5 harness, to obtain an answer together with the evidence used to produce it. This endpoint does not calculate evaluation metrics. The local `app/evaluate_retrieval.py` workflow remains a separate source-level retrieval evaluator.
+
+Enable it in the API process environment:
+
+```bash
+ENABLE_EVALUATION_ENDPOINT=true
+EVALUATION_API_KEY=replace-with-a-long-random-value
+```
+
+`ENABLE_EVALUATION_ENDPOINT` defaults to `false`; `EVALUATION_API_KEY` defaults to an empty string. Even when the feature flag is enabled, an empty key makes the route unavailable with HTTP 503. A client must send the configured key using `X-Evaluation-Key`.
+
+Request:
+
+```http
+POST /evaluate
+Content-Type: application/json
+X-Evaluation-Key: YOUR_EVALUATION_API_KEY
+
+{"question":"How many annual leave days do employees receive?"}
+```
+
+Successful response shape (values are illustrative):
+
+```json
+{
+  "answer": "Generated answer based on the retrieved evidence.",
+  "sources": ["leave_policy.txt"],
+  "retrieval_strategy": "single_query",
+  "retrieved_chunks": [
+    {
+      "chunk_id": "leave_policy.txt_0",
+      "text": "Example retrieved passage passed into answer generation.",
+      "source": "leave_policy.txt",
+      "rerank_score": 2.71,
+      "rrf_score": 0.0325
+    }
+  ]
+}
+```
+
+The returned chunks are the exact selected texts joined to form generation context. Each item includes its chunk ID, source filename, Cross-Encoder `rerank_score`, and RRF score (`rrf_score`; for multi-query retrieval this is the multi-query fusion score). The response may contain an empty chunk list when the pipeline short-circuits or retrieval finds no matches. The retrieval strategy may then be null.
+
+The endpoint follows the same intent, scope, and retrieval pipeline as `/ask`: an LLM router selects `single_query` or `multi_query`; both paths use dense vector and BM25 retrieval, RRF fusion, and Cross-Encoder reranking. The active pipeline requests 10 candidates, applies the experimental rerank threshold `-5`, and returns up to 3 chunks. Multi-query mode generates alternative queries, includes the original, and fuses the resulting hybrid rankings before reranking. A score is a ranking signal, not a probability.
+
+Error responses from the endpoint's access checks:
+
+| Status | Detail | Cause |
+|---|---|---|
+| 404 | `Evaluation endpoint is disabled.` | Feature flag is false or unset (checked first) |
+| 503 | `Evaluation API key is not configured.` | Feature flag is true but key is empty |
+| 401 | `Invalid evaluation API key.` | Header is missing or does not match |
+
+Invalid request bodies use FastAPI/Pydantic's standard HTTP 422 validation response.
+
+### Project 5 integration
+
+A separate Project 5 evaluation client can send questions to this endpoint, then compare the returned answer and exact evidence with its own expected answers, labels, or scoring process. The endpoint does not implement that client, accept a dataset upload, or calculate answer-quality metrics.
+
+### Security limitations
+
+The key comparison is a basic internal/development safeguard only. It is not user authentication, authorization, rate limiting, tenant isolation, or production secret management. Keep the endpoint off unless needed, keep the key out of source control, and restrict network access. Evaluation responses expose retrieved document text; that context may be sensitive. Do not enable this route over untrusted networks or with confidential documents without appropriate access controls and a security review.
+
 ## Metrics
 
 ### Precision@K

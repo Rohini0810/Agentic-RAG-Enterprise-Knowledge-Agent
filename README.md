@@ -315,6 +315,47 @@ Current API response:
 
 Source filenames provide basic provenance, not page-level or chunk-level citations.
 
+### API endpoints and evaluation access
+
+Both endpoints accept `POST` JSON with a non-empty `question`:
+
+- `/ask` is the normal user-facing endpoint. It returns only `answer` and unique `sources`.
+- `/evaluate` is an opt-in diagnostic endpoint. It returns those fields plus `retrieval_strategy` and `retrieved_chunks`, containing the exact retrieved text passed into generation (with chunk ID, source, Cross-Encoder rerank score, and RRF score). For greetings, invalid-intent messages, out-of-scope questions, or empty retrieval there may be no chunks and the strategy may be `null`.
+
+Evaluation access is disabled unless configured explicitly. Set `ENABLE_EVALUATION_ENDPOINT=true` and a non-empty `EVALUATION_API_KEY` in the API process environment. The default for the feature flag is `false`; the API key defaults to an empty string. Send the key in the `X-Evaluation-Key` header:
+
+```bash
+curl -X POST http://localhost:8000/evaluate \
+  -H 'Content-Type: application/json' \
+  -H 'X-Evaluation-Key: YOUR_EVALUATION_API_KEY' \
+  -d '{"question":"How many annual leave days do employees receive?"}'
+```
+
+Example successful evaluation response (scores and IDs are illustrative):
+
+```json
+{
+  "answer": "The answer generated from the retrieved policy context.",
+  "sources": ["leave_policy.txt"],
+  "retrieval_strategy": "single_query",
+  "retrieved_chunks": [
+    {
+      "chunk_id": "leave_policy.txt_0",
+      "text": "Example retrieved policy passage used as generation context.",
+      "source": "leave_policy.txt",
+      "rerank_score": 2.71,
+      "rrf_score": 0.0325
+    }
+  ]
+}
+```
+
+The endpoint returns HTTP 404 with `{"detail":"Evaluation endpoint is disabled."}` when the feature flag is off; HTTP 503 with `{"detail":"Evaluation API key is not configured."}` when enabled without a key; and HTTP 401 with `{"detail":"Invalid evaluation API key."}` for a missing or incorrect key. Request validation errors follow FastAPI's normal 422 response.
+
+The endpoint uses the same intent and scope checks as `/ask`. In-scope questions are routed to `single_query` or `multi_query`, then retrieved with dense vector search plus BM25, Reciprocal Rank Fusion, and Cross-Encoder reranking. The pipeline requests 10 candidates, returns up to 3 chunks, and currently applies a rerank-score threshold of `-5`. For multi-query retrieval, it generates alternative queries, includes the original question, and fuses their hybrid rankings before reranking. These settings are implementation details and can change with the pipeline.
+
+An internal Project 5 evaluation client can call `/evaluate` and compare its generated answer and retrieved evidence with its own expected answers or labels. The endpoint exposes evidence; it does not itself compute answer-quality metrics or replace the repository's separate source-level retrieval evaluator. Protect access and treat returned chunks as sensitive: the API key is only a basic internal/development safeguard, not production authentication or authorization.
+
 Security controls and limitations are discussed in [Security](docs/security.md).
 
 ## 9. Evaluation

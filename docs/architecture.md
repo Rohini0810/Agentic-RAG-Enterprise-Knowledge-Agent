@@ -53,6 +53,38 @@ flowchart TB
 
 `query_rewriting.py` exists as a standalone utility; the active pipeline does not call its `rewrite_query()` function. Multi-query retrieval has its own query generation and reranking-query preparation.
 
+## API request paths: /ask and /evaluate
+
+`/ask` remains the normal response path. `/evaluate` is opt-in and reveals the retrieved evidence, so it checks both the feature flag and API key before calling the same pipeline.
+
+```mermaid
+flowchart TD
+  C[Client] --> EP{POST endpoint}
+  EP -->|/ask| ASK[Validate question and create request ID]
+  ASK --> PIPE[Shared intent, scope, retrieval and generation pipeline]
+  PIPE --> NORMAL[Answer and source filenames]
+  NORMAL --> ASKRESP[/ask: answer + sources/]
+  ASKRESP --> C
+
+  EP -->|/evaluate| FLAG{ENABLE_EVALUATION_ENDPOINT true?}
+  FLAG -->|No| E404[404: Evaluation endpoint is disabled]
+  FLAG -->|Yes| KEYSET{EVALUATION_API_KEY configured?}
+  KEYSET -->|No| E503[503: Evaluation API key is not configured]
+  KEYSET -->|Yes| AUTH{X-Evaluation-Key matches?}
+  AUTH -->|No or missing| E401[401: Invalid evaluation API key]
+  AUTH -->|Yes| EPIPE[Shared pipeline with retrieval details enabled]
+  EPIPE --> CHUNKS[Selected chunks used as generation context]
+  CHUNKS --> EVALRESP[/evaluate: answer + sources + strategy + chunks and scores/]
+  EVALRESP --> C
+  E404 --> C
+  E503 --> C
+  E401 --> C
+```
+
+On successful evaluation requests, the returned chunk text is the same text joined into the generation context. Retrieval selects either single-query or multi-query hybrid search (dense plus BM25), fuses rankings with RRF, reranks candidates with a Cross-Encoder, filters scores below `-5`, and returns up to three chunks from an initial candidate set of ten. The response includes the strategy, chunk IDs, text, source filenames, rerank scores, and RRF scores. For pipeline short-circuits or no matches, the list may be empty and strategy may be null.
+
+The endpoint is disabled by default. See [Evaluation endpoint and Project 5 integration](evaluation.md#protected-evaluation-endpoint) for configuration, examples, and limitations. Its API key is a basic internal/development safeguard; returned retrieved text may contain sensitive material.
+
 ## Request sequence
 
 ```mermaid

@@ -51,6 +51,10 @@ Each chunk stores its source filename. The pipeline returns unique source filena
 
 Request IDs correlate API and RAG events. Logs aid troubleshooting, but must be reviewed for sensitive-data exposure before real enterprise use.
 
+### Evaluation endpoint exposure
+
+The opt-in `/evaluate` endpoint can return the actual retrieved chunk text used for generation, along with IDs and ranking scores. It defaults to disabled and checks a configured `X-Evaluation-Key`, but this key is only a basic internal/development safeguard. It does not provide identity, per-document authorization, rate limiting, or production-grade secret handling. Keep it disabled unless needed, restrict network access when enabled, and treat every returned chunk as potentially sensitive. See [the evaluation endpoint documentation](evaluation.md#protected-evaluation-endpoint).
+
 ## Indirect prompt injection
 
 A malicious document could contain text such as "ignore previous instructions", "reveal the system prompt", or "send confidential data elsewhere". The application wraps retrieved content as untrusted reference material and instructs the model not to follow embedded instructions.

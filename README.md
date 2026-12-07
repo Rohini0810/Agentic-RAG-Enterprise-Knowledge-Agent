@@ -155,6 +155,7 @@ agentic-rag-enterprise-knowledge-agent/
 │   ├── security.md
 │   └── docker-operations.md
 ├── .dockerignore
+├── .env.example
 ├── .gitignore
 ├── Dockerfile
 ├── docker-compose.yml
@@ -173,6 +174,7 @@ agentic-rag-enterprise-knowledge-agent/
 - `data/chroma_db/`: local ChromaDB persistence created at runtime; excluded from Git.
 - `logs/`: runtime logs; excluded from Git.
 - `.venv/`: local Python environment; excluded from Git.
+- `.env`: local evaluation API secret; excluded from Git and Docker build context. Start from `.env.example` and replace the placeholder.
 
 The [Code guide](docs/code-guide.md) explains every source file, its purpose, inputs, outputs, dependencies, and call relationships.
 
@@ -360,7 +362,7 @@ Security controls and limitations are discussed in [Security](docs/security.md).
 
 ## 9. Evaluation
 
-The repository contains a five-question source-level retrieval dataset. The evaluator measures Precision@3, Recall@3, and Mean Reciprocal Rank (MRR).
+This repository contains a five-question source-level retrieval dataset. Its local evaluator measures Precision@3, Recall@3, and Mean Reciprocal Rank (MRR). A separate companion repository, [LLM Evaluation Pipeline](https://github.com/Rohini0810/LLM-Evaluation-Pipeline), is being developed to evaluate generated answers and retrieved evidence through the protected `/evaluate` endpoint; its 31-case golden dataset is separate from this repository's five-question baseline.
 
 Recorded baseline results:
 
@@ -469,7 +471,33 @@ docker compose down
 
 The document directory is bind-mounted so local file changes are visible inside the API container. ChromaDB and logs are stored in named volumes. A bind mount synchronizes files; the watcher and ingestion pipeline update the vector index. The API image was built successfully with CPU-only PyTorch (`2.15.0+cpu`) to avoid unnecessary NVIDIA CUDA dependencies in this CPU-based container environment. Docker watcher create/delete integration was verified against the ChromaDB collection.
 
-## 13. Tests
+## 13. Enable the protected evaluation endpoint in Docker Compose
+
+The normal Streamlit interface continues to call `POST /ask`. The opt-in `POST /evaluate` endpoint is intended for a trusted evaluation client such as Project 5. It returns the answer, sources, retrieval strategy, and exact retrieved chunks used to build the generation context.
+
+For this local Compose deployment, the API service explicitly enables the endpoint and receives its key from a local `.env` file. The actual key must not be committed:
+
+```bash
+cp .env.example .env
+openssl rand -hex 32
+```
+
+Put the generated value in `.env` as `EVALUATION_API_KEY=...`, replacing the placeholder. Then validate, rebuild, and recreate only the API service:
+
+```bash
+docker compose config --quiet
+docker compose build api
+docker compose up -d --no-deps api
+docker compose ps
+```
+
+The API remains published on `http://127.0.0.1:8000`. Project 5 calls `POST /evaluate` with the configured key in the `X-Evaluation-Key` header. The frontend container continues to use `/ask`; Project 5 does not call the frontend and does not require a second Project 4 Uvicorn process.
+
+Verify that OpenAPI lists `/evaluate`, that the container reports the endpoint enabled and key configured, and that a wrong key returns HTTP 401. A successful live request should return HTTP 200 when Ollama and its required models are available. Full steps and the recorded December 7, 2026 smoke-test evidence are in [Docker Operations](docs/docker-operations.md#14-enable-and-verify-the-protected-evaluation-endpoint).
+
+The API key is a basic internal/development safeguard, not production authentication or per-document authorization. Retrieved chunk text may be sensitive; restrict access to trusted local networks.
+
+## 14. Tests
 
 Run from the project root:
 
@@ -481,7 +509,7 @@ Tests cover advanced retrieval, API behavior, evaluation metrics, generation, in
 
 Tests that require live Ollama, a populated ChromaDB collection, or model downloads need those dependencies prepared. Inspect test fixtures and mocks before assuming every test is fully isolated.
 
-## 14. Known limitations
+## 15. Known limitations
 
 1. The evaluation set contains only five questions.
 2. Ingestion currently supports TXT files, not PDF, DOCX, HTML, or scanned documents.
@@ -496,7 +524,7 @@ Tests that require live Ollama, a populated ChromaDB collection, or model downlo
 11. The health endpoint checks HTTP application responsiveness, not full dependency readiness.
 12. Prompt instructions and scope checks are defense-in-depth measures, not complete security boundaries.
 
-## 15. Engineering handbook
+## 16. Engineering handbook
 
 | Document | Contents |
 |---|---|
@@ -506,11 +534,11 @@ Tests that require live Ollama, a populated ChromaDB collection, or model downlo
 | [Development log](docs/development-log.md) | Issues, symptoms, root causes, decisions, fixes, verification evidence |
 | [Evaluation](docs/evaluation.md) | Dataset, metrics, baseline, threshold experiment, interpretation, limits |
 | [Security](docs/security.md) | Trust boundaries, prompt injection, scope checks, and remaining risks |
-| [Docker operations](docs/docker-operations.md) | Images, containers, networking, bind mounts, volumes, build, startup, synchronization |
+| [Docker operations](docs/docker-operations.md) | Images, containers, networking, bind mounts, volumes, build, startup, synchronization, protected evaluation endpoint deployment |
 
 The handbook is explanatory engineering documentation rather than a question-and-answer transcript. It is intended to help a reader understand the system deeply enough to discuss implementation and trade-offs.
 
-## 16. Project status
+## 17. Project status
 
 Verified locally:
 - Document loading and recursive chunking
@@ -529,7 +557,7 @@ Verified locally:
 
 Docker packaging and the Docker-side watcher must be marked complete only after container-side create, modify, delete, and persistence tests pass and are recorded in the development log.
 
-## 17. Further reading
+## 18. Further reading
 
 - [Retrieval-Augmented Generation](https://arxiv.org/abs/2005.11401)
 - [Chroma documentation](https://docs.trychroma.com/)
@@ -540,6 +568,6 @@ Docker packaging and the Docker-side watcher must be marked complete only after 
 - [rank-bm25](https://github.com/dorianbrown/rank_bm25)
 - [LangChain text splitters](https://docs.langchain.com/oss/python/integrations/splitters)
 
-## 18. License and project context
+## 19. License and project context
 
 This is an engineering learning project. Review model licenses, data permissions, and deployment requirements before using real enterprise documents or distributing the application commercially.

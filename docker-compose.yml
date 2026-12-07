@@ -25,6 +25,8 @@ services:
       CHROMA_PATH: /app/data/chroma_db
       COLLECTION_NAME: enterprise_knowledge
       HEALTH_URL: http://api:8000/health
+      ENABLE_EVALUATION_ENDPOINT: "true"
+      EVALUATION_API_KEY: "${EVALUATION_API_KEY:?Set EVALUATION_API_KEY in .env}"
 
     volumes:
       - ./data/documents:/app/data/documents

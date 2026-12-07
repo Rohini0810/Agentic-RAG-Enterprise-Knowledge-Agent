@@ -282,9 +282,9 @@ Expected values for this Compose deployment are `true` and `True`.
 Use a deliberately incorrect key to verify that access is rejected:
 
 ```bash
-curl -i -X POST http://127.0.0.1:8000/evaluate \\
-  -H "Content-Type: application/json" \\
-  -H "X-Evaluation-Key: wrong-key" \\
+curl -i -X POST http://127.0.0.1:8000/evaluate \
+  -H "Content-Type: application/json" \
+  -H "X-Evaluation-Key: wrong-key" \
   -d '{"question":"How many annual leave days do employees receive?"}'
 ```
 
@@ -297,9 +297,9 @@ set -a
 source .env
 set +a
 
-curl -i -X POST http://127.0.0.1:8000/evaluate \\
-  -H "Content-Type: application/json" \\
-  -H "X-Evaluation-Key: ${EVALUATION_API_KEY}" \\
+curl -i -X POST http://127.0.0.1:8000/evaluate \
+  -H "Content-Type: application/json" \
+  -H "X-Evaluation-Key: ${EVALUATION_API_KEY}" \
   -d '{"question":"How many annual leave days do employees receive?"}'
 ```
 

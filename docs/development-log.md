@@ -230,3 +230,41 @@ Not separately verified in this milestone:
 - A formal Docker-side graceful-shutdown assertion beyond observing normal container lifecycle logs.
 
 The latest reported local automated test run completed with 61 tests passed.
+
+## Protected evaluation endpoint deployed through Docker Compose — 2026-12-07
+
+### Change
+
+The existing Project 4 API was rebuilt from source containing the protected `POST /evaluate` route. The Compose API service now opts in with `ENABLE_EVALUATION_ENDPOINT=true` and receives `EVALUATION_API_KEY` by interpolation from the local `.env` file. A committed `.env.example` contains only a placeholder. The real `.env` is ignored by Git and excluded from the Docker build context.
+
+### Deployment procedure verified
+
+```bash
+docker compose config --quiet
+docker compose build api
+docker compose up -d --no-deps api
+docker compose ps
+```
+
+The API image rebuilt successfully. Only the API container was recreated; the existing frontend container remained running. The API subsequently became healthy. Named ChromaDB and log volumes were not removed.
+
+### Verification evidence
+
+- OpenAPI listed `/health`, `/ask`, and `/evaluate`.
+- Inside the API container, `ENABLE_EVALUATION_ENDPOINT` was `true` and the API key was configured.
+- An incorrect key returned HTTP 401 with `Invalid evaluation API key.`
+- The configured key returned HTTP 200.
+- The live answer was `Employees receive 20 days of annual paid leave.`
+- Sources returned: `leave_policy.txt` and `employee_benefits.txt`.
+- Retrieval strategy: `single_query`.
+- Three retrieved chunks were returned with IDs, text, source filenames, rerank scores, and RRF scores.
+
+This proves one live request passed through the Docker API and the RAG/Ollama generation path. It is not a full 31-question evaluation, load test, or production security validation.
+
+### Troubleshooting observation
+
+An earlier live request returned HTTP 500 while the Ollama service was paused. Resuming Ollama restored model availability. This illustrates that an API container can be reachable while a downstream inference dependency is unavailable; the current `/health` endpoint is an application liveness check, not a complete dependency-readiness check.
+
+### Project 5 integration boundary
+
+Project 5 runs separately on the Mac host and calls the Docker-published API at `http://127.0.0.1:8000/evaluate`. No second Project 4 Uvicorn process is required. Project 5 authenticates with the `X-Evaluation-Key` header and consumes the answer and exact retrieved evidence. The endpoint exposes data for evaluation; it does not calculate Project 5 metrics.

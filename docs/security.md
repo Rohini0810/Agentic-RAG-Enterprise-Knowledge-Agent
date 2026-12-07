@@ -87,6 +87,8 @@ The watcher is not a malware scanner or authorization system. It monitors TXT fi
 ## Operational recommendations
 
 - Keep secrets out of source control.
+- For the local Compose evaluation setup, store `EVALUATION_API_KEY` in the Git-ignored `.env` file; use `.env.example` only as a placeholder template.
+- The Docker build context excludes `.env` and `.env.*`; pass the key to the API container through Compose environment interpolation rather than baking it into the image.
 - Do not commit `.env`, local vector databases, logs, or private documents.
 - Restrict exposed ports and network access.
 - Review dependencies and base-image updates.

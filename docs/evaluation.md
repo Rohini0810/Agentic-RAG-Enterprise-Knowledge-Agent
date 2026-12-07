@@ -98,6 +98,20 @@ Invalid request bodies use FastAPI/Pydantic's standard HTTP 422 validation respo
 
 A separate Project 5 evaluation client can send questions to this endpoint, then compare the returned answer and exact evidence with its own expected answers, labels, or scoring process. The endpoint does not implement that client, accept a dataset upload, or calculate answer-quality metrics.
 
+For the local Docker Compose deployment, the `api` service opts in with `ENABLE_EVALUATION_ENDPOINT=true` and receives `EVALUATION_API_KEY` from the local, Git-ignored `.env` file. The repository includes `.env.example` as a placeholder template; it does not contain a real key. After changing API source or runtime configuration, rebuild the API image and recreate only that service:
+
+```bash
+cp .env.example .env
+# Replace the placeholder in .env with a locally generated secret.
+docker compose config --quiet
+docker compose build api
+docker compose up -d --no-deps api
+```
+
+See [Docker Operations](docker-operations.md#14-enable-and-verify-the-protected-evaluation-endpoint) for secret setup, OpenAPI verification, authentication checks, and troubleshooting.
+
+A live Docker integration smoke test was verified on December 7, 2026. The running API listed `/health`, `/ask`, and `/evaluate`; the container reported the endpoint enabled and the key configured. An incorrect key returned HTTP 401. The configured key returned HTTP 200 for the annual-leave question, with answer `Employees receive 20 days of annual paid leave.`, sources `leave_policy.txt` and `employee_benefits.txt`, strategy `single_query`, and three retrieved chunks. This is one real request, not the Project 5 31-case benchmark, a load test, or a production security assessment.
+
 ### Security limitations
 
 The key comparison is a basic internal/development safeguard only. It is not user authentication, authorization, rate limiting, tenant isolation, or production secret management. Keep the endpoint off unless needed, keep the key out of source control, and restrict network access. Evaluation responses expose retrieved document text; that context may be sensitive. Do not enable this route over untrusted networks or with confidential documents without appropriate access controls and a security review.

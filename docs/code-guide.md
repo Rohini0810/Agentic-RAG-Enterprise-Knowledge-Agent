@@ -8,7 +8,7 @@ This guide follows the repository's current modules and explains their inputs, o
 Marks `app` as a Python package. It is intentionally empty.
 
 ### `app/config.py`
-Reads environment-based configuration with local defaults: Ollama URL, chat model, embedding model, document directory, ChromaDB path, and collection name. It allows local Python execution and Docker to use different endpoints and paths without changing application code.
+Reads environment-based configuration with local defaults: Ollama URL, chat model, embedding model, document directory, ChromaDB path, and collection name. It also defines `ENABLE_EVALUATION_ENDPOINT` (defaults to `false`) and `EVALUATION_API_KEY` (defaults to an empty string) for the protected diagnostic endpoint. It allows local Python execution and Docker to use different endpoints, paths, and feature settings without changing application code.
 
 ### `app/schemas.py`
 Defines Pydantic contracts. `QuestionRequest` requires a non-empty question. `QuestionResponse` contains an answer string and list of source filenames for the normal `/ask` route. `RetrievedChunk` describes one retrieved evidence chunk (ID, text, source, rerank score, and RRF score). `EvaluationResponse` adds the retrieval strategy and retrieved chunks for the protected `/evaluate` route.

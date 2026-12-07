@@ -11,7 +11,7 @@ Marks `app` as a Python package. It is intentionally empty.
 Reads environment-based configuration with local defaults: Ollama URL, chat model, embedding model, document directory, ChromaDB path, and collection name. It allows local Python execution and Docker to use different endpoints and paths without changing application code.
 
 ### `app/schemas.py`
-Defines Pydantic contracts. `QuestionRequest` requires a non-empty question. `QuestionResponse` contains an answer string and list of source filenames. Used by FastAPI.
+Defines Pydantic contracts. `QuestionRequest` requires a non-empty question. `QuestionResponse` contains an answer string and list of source filenames for the normal `/ask` route. `RetrievedChunk` describes one retrieved evidence chunk (ID, text, source, rerank score, and RRF score). `EvaluationResponse` adds the retrieval strategy and retrieved chunks for the protected `/evaluate` route.
 
 ### `app/chunking.py`
 Defines `chunk_text(text)` using LangChain's `RecursiveCharacterTextSplitter`. Current settings are chunk size 300 characters, overlap 50, and separators from paragraph breaks through individual characters. Input is full document text; output is ordered text chunks. Used by ingestion.
@@ -71,7 +71,7 @@ Central orchestration. `ask_question()` creates or reuses a request ID, logs sta
 Configures console and rotating-file logging. `generate_request_id()` creates a UUID. `log_event(event, request_id, level, **metadata)` emits key-value events. `track_duration()` is a context manager using `time.perf_counter()` to log success or failure duration. Rotation is 1 MB with five backups.
 
 ### `app/main.py`
-FastAPI application. Lifespan starts the watcher and runs initial ingestion, then stops/joins the observer and shuts down the handler. Middleware creates request IDs, logs API start/completion/failure, measures duration, and returns `X-Request-ID`. `GET /health` returns application status. `POST /ask` validates input and calls the RAG pipeline. Current watcher design assumes one Uvicorn worker.
+FastAPI application. Lifespan starts the watcher and runs initial ingestion, then stops/joins the observer and shuts down the handler. Middleware creates request IDs, logs API start/completion/failure, measures duration, and returns `X-Request-ID`. `GET /health` returns application status. `POST /ask` validates input and returns the normal answer/source response. The opt-in `POST /evaluate` route checks `ENABLE_EVALUATION_ENDPOINT` and the `X-Evaluation-Key` header against `EVALUATION_API_KEY`, then calls the same RAG pipeline with retrieval details enabled. It returns the answer, sources, selected strategy, and exact retrieved chunks used as generation context. The endpoint is disabled by default at application configuration level. Current watcher design assumes one Uvicorn worker.
 
 ### `app/frontend.py`
 Streamlit chat UI. Stores conversation history in session state, calls `API_URL`, checks `HEALTH_URL`, displays answers and source filenames, handles connection/timeout/HTTP/response errors, and provides a new-conversation action. It does not retrieve documents or call the model directly.
@@ -93,7 +93,8 @@ Runs retrieval for each evaluation question, then evaluates multiple Cross-Encod
 | `data/evaluation_dataset.json` | Questions and expected relevant source filenames |
 | `requirements.txt` | Pinned runtime dependencies |
 | `Dockerfile` | Python image build instructions |
-| `docker-compose.yml` | API/frontend services, ports, environment, mounts, health check, volumes |
+| `docker-compose.yml` | API/frontend services, ports, environment, evaluation endpoint opt-in and key injection, mounts, health check, volumes |
+| `.env.example` | Safe template for the local evaluation API key; copy to ignored `.env` and replace the placeholder |
 | `.dockerignore` | Excludes local environments, caches, Git, data DB, logs, tests, and local tools from build context |
 | `.gitignore` | Excludes virtual environments, caches, local DB, logs, and environment files from Git |
 | `pytest.ini` | Configures pytest path and test discovery |

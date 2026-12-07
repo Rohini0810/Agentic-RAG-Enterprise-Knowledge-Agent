@@ -203,3 +203,132 @@ Record actual test output in the development log. A successful image build alone
 - Bind-mount event delivery can vary across Docker Desktop and host versions.
 - An event can arrive before a file write is complete; debounce reduces but does not formally eliminate that race.
 - ChromaDB writes are not transactional with filesystem events.
+
+## 14. Enable and verify the protected evaluation endpoint
+
+The FastAPI application contains an opt-in `POST /evaluate` endpoint. It returns the generated answer, unique source filenames, selected retrieval strategy, and the exact retrieved chunks used to build the generation context, including chunk IDs and ranking scores.
+
+The Compose API service explicitly enables this endpoint and requires an evaluation key:
+
+```yaml
+ENABLE_EVALUATION_ENDPOINT: "true"
+EVALUATION_API_KEY: "${EVALUATION_API_KEY:?Set EVALUATION_API_KEY in .env}"
+```
+
+The application-level default remains disabled (`false`). Compose opts in for this local evaluation deployment. The frontend continues to use `/ask`; Project 5 calls `/evaluate` directly through the host-published API port.
+
+### Configure the local secret
+
+1. Copy the committed template:
+
+```bash
+cp .env.example .env
+```
+
+2. Generate a strong local key:
+
+```bash
+openssl rand -hex 32
+```
+
+3. Put the generated value after `EVALUATION_API_KEY=` in `.env`. Do not commit `.env`. The repository's `.gitignore` excludes it, and `.dockerignore` excludes environment files from the image build context.
+
+Validate the resolved Compose configuration without printing the secret:
+
+```bash
+docker compose config --quiet
+git check-ignore -v .env
+```
+
+### Rebuild and recreate only the API service
+
+After changing application source or the API runtime configuration:
+
+```bash
+docker compose build api
+docker compose up -d --no-deps api
+docker compose ps
+```
+
+This rebuilds the API image and recreates the API container. It does not rebuild or recreate the frontend service, and it does not remove the named ChromaDB or logs volumes. Do not start a second host Uvicorn process on port 8000 while the Docker API container owns that port.
+
+Wait until the API reports healthy, then inspect the registered endpoints:
+
+```bash
+curl -s http://127.0.0.1:8000/openapi.json | python -c '
+import json, sys
+data = json.load(sys.stdin)
+for path in data.get("paths", {}):
+    print(path)
+'
+```
+
+Expected paths include `/health`, `/ask`, and `/evaluate`.
+
+Check the container configuration without displaying the secret:
+
+```bash
+docker compose exec api python -c '
+import os
+print("Evaluation enabled:", os.getenv("ENABLE_EVALUATION_ENDPOINT"))
+print("API key configured:", bool(os.getenv("EVALUATION_API_KEY")))
+'
+```
+
+Expected values for this Compose deployment are `true` and `True`.
+
+### Verify authentication and a real evaluation request
+
+Use a deliberately incorrect key to verify that access is rejected:
+
+```bash
+curl -i -X POST http://127.0.0.1:8000/evaluate \\
+  -H "Content-Type: application/json" \\
+  -H "X-Evaluation-Key: wrong-key" \\
+  -d '{"question":"How many annual leave days do employees receive?"}'
+```
+
+Expected status: `401 Unauthorized`.
+
+For a successful request, load the local key into the current shell and send it in the header:
+
+```bash
+set -a
+source .env
+set +a
+
+curl -i -X POST http://127.0.0.1:8000/evaluate \\
+  -H "Content-Type: application/json" \\
+  -H "X-Evaluation-Key: ${EVALUATION_API_KEY}" \\
+  -d '{"question":"How many annual leave days do employees receive?"}'
+```
+
+Expected status: `200 OK`, provided Ollama and the required models are available. If the API returns `500`, inspect `docker compose logs --tail=100 api` and confirm the Ollama service is running and reachable from the API container.
+
+### Verified December 7, 2026 deployment
+
+The API image was rebuilt from the updated source, and only the API container was recreated. The frontend container remained running. The API became healthy and OpenAPI listed `/health`, `/ask`, and `/evaluate`. The container reported evaluation enabled and an API key configured.
+
+Observed request results:
+
+- Incorrect key: `401 Unauthorized`, detail `Invalid evaluation API key.`
+- Correct key: `200 OK`.
+- Question: `How many annual leave days do employees receive?`
+- Answer: `Employees receive 20 days of annual paid leave.`
+- Sources: `leave_policy.txt` and `employee_benefits.txt`.
+- Strategy: `single_query`.
+- Retrieved evidence: three chunks, including chunk IDs, text, reranker scores, and RRF scores.
+
+This is one successful live integration check, not a 31-question benchmark or a production security assessment.
+
+### Project 5 connection
+
+Project 5 runs as a separate Python application on the Mac and connects to the published API using:
+
+```text
+http://127.0.0.1:8000
+```
+
+Its HTTP client sends `POST /evaluate` with the `X-Evaluation-Key` header. It does not call the Streamlit frontend and does not start another Project 4 server. The API container calls Ollama using the configured `OLLAMA_BASE_URL` (in this Compose setup, `host.docker.internal:11434`).
+
+The API key is a basic internal/development safeguard only. Retrieved chunk text may be sensitive; keep the endpoint on trusted local networks and do not treat this key as production authentication or document-level authorization.

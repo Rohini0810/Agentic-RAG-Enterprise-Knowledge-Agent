@@ -189,6 +189,7 @@ flowchart TB
   subgraph Host[macOS host]
     B[Browser]
     SRC[./data/documents]
+    P5[Project 5 evaluation client]
     subgraph Docker[Docker Desktop Linux environment]
       FE[Frontend :8501]
       API[API :8000]
@@ -199,7 +200,8 @@ flowchart TB
   end
   B -->|localhost:8501| FE
   B -->|localhost:8000| API
-  FE -->|api:8000| API
+  FE -->|api:8000 /ask| API
+  P5 -->|localhost:8000 /evaluate + X-Evaluation-Key| API
   SRC <-->|bind mount| API
   API --> CV
   API --> LV
@@ -207,6 +209,8 @@ flowchart TB
 ```
 
 The documents path is a bind mount. ChromaDB and logs use named volumes. A bind mount synchronizes files; it does not itself create embeddings. Watchdog detects the event, ingestion calls Ollama, and ChromaDB receives the vectors. The API image build was verified with CPU-only PyTorch (`2.15.0+cpu`); CUDA was unavailable as expected for this CPU-based container configuration. The CrossEncoder import also succeeded inside the API container.
+
+Project 5 runs separately on the macOS host and calls the published API port at `http://127.0.0.1:8000/evaluate`. The API container validates the `X-Evaluation-Key`, executes the same RAG pipeline, and returns the answer plus retrieved evidence. It does not need a second Project 4 server or direct access to ChromaDB or Ollama.
 
 ## Health and readiness
 

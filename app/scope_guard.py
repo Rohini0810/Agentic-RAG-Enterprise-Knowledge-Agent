@@ -6,41 +6,46 @@ supported enterprise knowledge domain.
 import re
 
 
-# Topics supported by the enterprise knowledge base.
+# Supported policy topics and common word variations.
+# Explicit variations prevent valid questions being rejected
+# simply because a word is plural or uses a different form.
 ENTERPRISE_KEYWORDS = {
-    "leave",
-    "leaves",
-    "holiday",
-    "vacation",
-    "absence",
-    "remote",
-    "work from home",
-    "wfh",
+    "leave", "leaves",
+    "holiday", "holidays",
+    "vacation", "vacations",
+    "absence", "absences",
+
+    "remote", "remotely",
+    "work from home", "wfh",
+
     "security",
-    "password",
-    "device",
-    "network",
-    "expense",
-    "reimbursement",
-    "claim",
-    "approval",
-    "benefit",
-    "insurance",
-    "employee",
-    "policy",
-    "company",
-    "workplace",
+    "password", "passwords",
+    "device", "devices",
+    "network", "networks",
+    "phishing",
+
+    "expense", "expenses",
+    "reimbursement", "reimbursements",
+    "claim", "claims",
+    "receipt", "receipts",
+    "approval", "approvals",
+
+    "benefit", "benefits",
+    "employee", "employees",
+    "retirement", "savings",
+
+    "policy", "policies",
+    "company", "companies",
+    "workplace", "workplaces",
 }
 
 
 def is_in_scope(question: str) -> bool:
     """
-    Check whether a question relates to supported
-    enterprise topics.
+    Check whether a question relates to supported enterprise topics.
 
-    Returns:
-        True: Question matches a supported keyword.
-        False: Question is empty or outside the supported domain.
+    Returns True when a supported keyword is found.
+    Returns False for empty input or unrelated questions.
     """
 
     if not question or not question.strip():
@@ -48,6 +53,7 @@ def is_in_scope(question: str) -> bool:
 
     normalized = question.lower().strip()
 
+    # Match complete words or phrases, avoiding partial-word matches.
     return any(
         re.search(
             r"\b" + re.escape(keyword) + r"\b",

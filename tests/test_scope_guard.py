@@ -1,4 +1,3 @@
-
 import pytest
 
 from app.scope_guard import is_in_scope
@@ -15,6 +14,20 @@ from app.scope_guard import is_in_scope
     ]
 )
 def test_enterprise_questions_are_in_scope(question):
+    assert is_in_scope(question)
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Can employees participate in a retirement savings program?",
+        "For expenses above what amount are original receipts mandatory?",
+        "How many days per week can employees work remotely?",
+        "What availability is expected from employees working remotely?",
+        "What should employees do when they receive a suspected phishing email?"
+    ]
+)
+def test_previously_failed_evaluation_questions_are_in_scope(question):
     assert is_in_scope(question)
 
 

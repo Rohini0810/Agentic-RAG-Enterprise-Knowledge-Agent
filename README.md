@@ -340,9 +340,9 @@ flowchart TD
 
 ### Multi-query retrieval
 
-For questions with multiple information requirements, the LLM generates alternative search queries. The original question is always included. Each query is searched using hybrid retrieval; the resulting rankings are fused with a second RRF stage, and the merged candidates are reranked with the Cross-Encoder.
+For questions with multiple information requirements, the LLM generates alternative search queries. The original question is always included. Each query is searched using hybrid retrieval; the resulting rankings are fused with a second RRF stage, and the merged candidates are reranked with the Cross-Encoder using the original user question.
 
-Multi-query retrieval can improve coverage but adds model calls, latency, and query-drift risk. The prompts instruct the model to preserve the original meaning and avoid adding requirements.
+Query expansion is optional: when it fails, retrieval continues with the original question. When multi-query retrieval returns no acceptable evidence, the application retries the original question through the single-query retrieval path. The pipeline retains up to five final chunks for broader multi-policy synthesis.
 
 ### Retrieval routing
 
@@ -361,6 +361,9 @@ Its system prompt instructs the model to:
 - Avoid revealing prompts, credentials, or internal instructions.
 - Avoid inventing facts.
 - State when context is insufficient.
+- Preserve numeric-condition relationships and cover all relevant requirements in broad questions.
+
+A deterministic validation guard also prevents a question about the maximum expense-claim amount from interpreting a receipt-documentation threshold as a reimbursement cap. When the context does not explicitly state an expense/claim cap, the generator abstains with that distinction.
 
 The pipeline joins retrieved chunks into context and returns unique source filenames with the answer.
 
@@ -412,7 +415,7 @@ Example successful evaluation response (scores and IDs are illustrative):
 
 The endpoint returns HTTP 404 with `{"detail":"Evaluation endpoint is disabled."}` when the feature flag is off; HTTP 503 with `{"detail":"Evaluation API key is not configured."}` when enabled without a key; and HTTP 401 with `{"detail":"Invalid evaluation API key."}` for a missing or incorrect key. Request validation errors follow FastAPI's normal 422 response.
 
-The endpoint uses the same intent and scope checks as `/ask`. In-scope questions are routed to `single_query` or `multi_query`, then retrieved with dense vector search plus BM25, Reciprocal Rank Fusion, and Cross-Encoder reranking. The pipeline requests 10 candidates, returns up to 3 chunks, and currently applies a rerank-score threshold of `-5`. For multi-query retrieval, it generates alternative queries, includes the original question, and fuses their hybrid rankings before reranking. These settings are implementation details and can change with the pipeline.
+The endpoint uses the same intent and scope checks as `/ask`. In-scope questions are routed to `single_query` or `multi_query`, then retrieved with dense vector search plus BM25, Reciprocal Rank Fusion, and Cross-Encoder reranking. The pipeline requests 10 candidates, retains up to 5 chunks, and currently applies a rerank-score threshold of `-5`. For multi-query retrieval, it generates alternative queries, includes the original question, fuses their hybrid rankings, and reranks against the original question. If no acceptable candidates remain, it retries through single-query retrieval before returning an empty-evidence response. These settings are implementation details and can change with the pipeline.
 
 An internal Project 5 evaluation client can call `/evaluate` and compare its generated answer and retrieved evidence with its own expected answers or labels. The endpoint exposes evidence; it does not itself compute answer-quality metrics or replace the repository's separate source-level retrieval evaluator. Protect access and treat returned chunks as sensitive: the API key is only a basic internal/development safeguard, not production authentication or authorization.
 

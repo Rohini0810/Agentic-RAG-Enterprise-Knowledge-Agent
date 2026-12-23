@@ -82,7 +82,9 @@ Successful response shape (values are illustrative):
 
 The returned chunks are the exact selected texts joined to form generation context. Each item includes its chunk ID, source filename, Cross-Encoder `rerank_score`, and RRF score (`rrf_score`; for multi-query retrieval this is the multi-query fusion score). The response may contain an empty chunk list when the pipeline short-circuits or retrieval finds no matches. The retrieval strategy may then be null.
 
-The endpoint follows the same intent, scope, and retrieval pipeline as `/ask`: an LLM router selects `single_query` or `multi_query`; both paths use dense vector and BM25 retrieval, RRF fusion, and Cross-Encoder reranking. The active pipeline requests 10 candidates, applies the experimental rerank threshold `-5`, and returns up to 3 chunks. Multi-query mode generates alternative queries, includes the original, and fuses the resulting hybrid rankings before reranking. A score is a ranking signal, not a probability.
+The endpoint follows the same intent, scope, and retrieval pipeline as `/ask`: an LLM router selects `single_query` or `multi_query`; both paths use dense vector and BM25 retrieval, RRF fusion, and Cross-Encoder reranking. The active pipeline requests 10 candidates, applies the experimental rerank threshold `-5`, and returns up to 5 chunks. Multi-query mode generates alternative queries, includes the original, fuses the resulting hybrid rankings, and reranks using the original question. If query expansion fails or multi-query retrieval returns no accepted candidates, the application retries using single-query retrieval on the original question. A score is a ranking signal, not a probability.
+
+The source-level metrics below are historical results from the earlier three-chunk configuration. They are not results for the current five-chunk recovery configuration. Re-run the Project 5 benchmark after deploying the updated API before reporting refreshed performance.
 
 Error responses from the endpoint's access checks:
 

@@ -146,6 +146,8 @@ agentic-rag-enterprise-knowledge-agent/
 │   ├── test_relevance_filter.py
 │   ├── test_retrieval_router.py
 │   └── test_scope_guard.py
+├── scripts/
+│   └── verify_release.sh
 ├── docs/
 │   ├── architecture.md
 │   ├── code-guide.md
@@ -566,9 +568,17 @@ Run from the project root:
 pytest -v
 ```
 
-Tests cover advanced retrieval, API behavior, evaluation metrics, generation, ingestion failure preservation, intent classification, multi-query retrieval, observability, RAG integration, relevance filtering, retrieval routing, and scope validation. The latest reported local test run completed with **61 tests passed**.
+Tests cover advanced retrieval, API behavior, evaluation metrics, generation, ingestion failure preservation, intent classification, multi-query retrieval, observability, RAG integration, relevance filtering, retrieval routing, and scope validation. A previous local run completed with 66 tests passed; the current regression branch adds further tests and must be re-run before its result is reported.
 
-Tests that require live Ollama, a populated ChromaDB collection, or model downloads need those dependencies prepared. Inspect test fixtures and mocks before assuming every test is fully isolated.
+For one consolidated release verification, run:
+
+```bash
+bash scripts/verify_release.sh
+```
+
+The script runs the Project 4 test suite, rebuilds and restarts only the API service, checks BEN-002, EXP-008, and REMOTE-004 through the live evaluation endpoint, then runs the local Project 5 test suite and full 31-case benchmark. It expects Docker, Ollama, the Project 4 `.env` evaluation key, and the local Project 5 checkout. Set `PROJECT5_DIR` when that checkout is in a different location. It does not overwrite the preserved baseline report.
+
+The GitHub Actions workflow also runs the Project 4 pytest suite on pushes and pull requests.
 
 ## 15. Known limitations
 

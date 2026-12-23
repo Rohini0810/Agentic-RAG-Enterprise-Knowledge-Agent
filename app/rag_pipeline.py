@@ -185,7 +185,7 @@ def process_question(
             results = advanced_retrieve(
                 query=question,
                 candidate_count=10,
-                top_k=3,
+                top_k=5,
                 score_threshold=-5,
             )
 

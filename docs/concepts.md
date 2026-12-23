@@ -55,27 +55,66 @@ flowchart TD
 
 Document and query vectors must use a compatible embedding space. Changing embedding models generally requires re-embedding the corpus. An embedding is not an answer, class label, or probability of correctness.
 
-## 4. Dense retrieval
+## 4. Dense retrieval (embedding / Bi-Encoder-style retrieval)
 
-Dense retrieval uses vector similarity. It can bridge paraphrases: a user may ask "Can I work from home?" while the policy says "remote work arrangements."
+Dense retrieval represents text as numerical vectors (embeddings). In this project, document chunks are embedded during ingestion using `nomic-embed-text`; the user question is embedded at query time. ChromaDB compares the query vector with the stored document vectors and returns nearby candidates.
 
-It may still miss exact identifiers, unusual names, dates, or terms poorly represented by the embedding model. This motivates lexical retrieval too.
+The query and each document are encoded independently. This is the key idea behind a Bi-Encoder-style retrieval path:
+
+```mermaid
+flowchart LR
+  Q[Question] --> QE[Embedding model]
+  QE --> QV[Query vector]
+  D[Document chunk] --> DE[Embedding model]
+  DE --> DV[Stored document vector]
+  QV --> SIM[Vector similarity]
+  DV --> SIM
+  SIM --> R[Dense ranking]
+```
+
+Document vectors can be computed once and reused for many queries. This makes dense retrieval efficient over a large indexed corpus. It can bridge paraphrases, such as a question asking "Can I work from home?" and a policy passage referring to "remote work arrangements."
+
+Limitations:
+- Similarity depends on the embedding model and its representation of the text.
+- Exact identifiers, rare names, policy numbers, or unusual terminology can be missed.
+- A similarity score is not a probability that a passage answers the question.
+- The query and document are not jointly examined token by token during the vector-similarity step.
 
 ## 5. Sparse retrieval and BM25
 
-BM25 is a lexical ranking method based on query-term frequency, inverse document frequency, and document-length normalization. The project tokenizes chunks and uses `BM25Okapi`.
+BM25 is a sparse, lexical ranking algorithm. It compares query terms with document terms and ranks chunks without generating embeddings. The project uses `rank-bm25` through `BM25Okapi`.
 
-BM25 is not an embedding model. It is useful for exact terms, acronyms, names, and policy wording, but can miss semantically related passages that share few tokens.
+Three ideas drive BM25:
+
+1. **Term frequency (TF):** how often a query term occurs in a document. BM25 uses term-frequency saturation, so repeating a term many times gives diminishing additional benefit rather than a linear increase.
+2. **Inverse document frequency (IDF):** how rare or distinctive a term is across the collection. A term found in only a few chunks can be more informative than a common term found almost everywhere.
+3. **Document-length normalization:** adjusts for document length so a long chunk is not automatically favored simply because it contains more words.
+
+A simplified conceptual view is:
+
+`BM25 score = term-frequency contribution × term-distinctiveness contribution, adjusted for document length`
+
+The implementation uses the BM25 formula provided by `BM25Okapi`; the project does not implement that formula manually.
+
+BM25 is useful for:
+- Exact policy terminology and phrases.
+- Names, acronyms, numbers, and identifiers.
+- Cases where the same wording appears in both the query and policy text.
+
+BM25 can miss a relevant passage when the query and document use different terms for the same concept. It is lexical matching, not semantic understanding. BM25 scores are ranking values, not probabilities.
 
 ## 6. Hybrid retrieval
 
-Dense and sparse retrieval have complementary strengths.
+Dense retrieval and BM25 provide complementary signals. The project runs both for a query and obtains two ranked lists.
 
-| Dense | BM25 |
+| Dense retrieval | BM25 sparse retrieval |
 |---|---|
-| Semantic similarity | Lexical matching |
-| Bridges paraphrases | Strong on exact terms |
-| Depends on embedding representation | Depends on tokenization and corpus statistics |
+| Compares query and document embeddings | Compares query tokens with document tokens |
+| Better at semantic similarity and paraphrases | Better at exact terminology, names, acronyms, and numbers |
+| Requires compatible embeddings and a vector index | Requires tokenization and corpus statistics, not embeddings |
+| May miss rare exact terms | May miss paraphrases with little token overlap |
+
+The project combines their rankings using Reciprocal Rank Fusion rather than adding their raw scores. Dense similarity values and BM25 scores come from different scoring systems and are not directly interchangeable.
 
 ```mermaid
 flowchart TD
@@ -90,34 +129,75 @@ flowchart TD
   F --> C[Hybrid candidates]
 ```
 
-## 7. Reciprocal Rank Fusion
+## 7. Reciprocal Rank Fusion (RRF)
 
-Dense distances and BM25 scores do not share a common scale. Directly adding them can be misleading. RRF combines rank positions:
+RRF combines multiple ranked lists by looking at where each document appears in each list. It uses rank positions, not the original scores from the retrieval systems.
 
-```text
-RRF_score(document) = sum over rankings of 1 / (k + rank)
-```
+`RRF_score(document) = sum over rankings of 1 / (c + rank(document))`
 
-The implementation uses `k=60`. A document ranked highly in several lists accumulates a larger fusion score. RRF scores are ranking values, not probabilities.
+- `document` is the candidate being scored.
+- `rank(document)` is its one-based position in a particular result list.
+- `c` is a smoothing constant. This project uses `c = 60`.
+- The contributions from all ranked lists are added.
+
+A document ranked first in several lists accumulates more contribution than one appearing low in only one list. A higher RRF score therefore indicates a stronger fused rank, not a probability or confidence estimate.
+
+RRF does not read the document text or decide whether the answer is factually correct. It only combines rankings.
+
+**This repository uses RRF at two levels:**
+1. In `hybrid_search()`, it fuses the dense and BM25 rankings for one search query.
+2. In `multi_query_retrieve()`, it fuses the hybrid result rankings from the original question and each generated alternative query.
 
 ## 8. Cross-Encoder reranking
 
-Initial retrieval cheaply finds a broad candidate set. A Cross-Encoder evaluates each question–passage pair jointly, allowing richer token-level interaction. This is more expensive per candidate, so it is applied after retrieval.
+A Cross-Encoder takes a question and a candidate passage together as one input pair. It jointly processes the pair and predicts a relevance score.
 
-The project uses `cross-encoder/ms-marco-MiniLM-L-6-v2`.
+This differs from dense retrieval:
+
+| Dense retrieval (Bi-Encoder-style) | Cross-Encoder |
+|---|---|
+| Encodes query and document separately | Processes query and passage together |
+| Document embeddings can be precomputed and stored | A relevance score depends on the particular query–passage pair |
+| Compares vectors using a similarity/distance measure | Predicts a pairwise relevance score |
+| Efficient for finding candidates across a large corpus | More computationally expensive per candidate |
+| Used for initial candidate retrieval | Used to rerank a smaller candidate set |
+
+The Cross-Encoder can model interactions between query and passage tokens directly. For example, it can distinguish a passage about expense-claim deadlines from one that actually discusses a professional-development reimbursement limit, even though both contain related business terms.
+
+The project uses `cross-encoder/ms-marco-MiniLM-L-6-v2` through Sentence Transformers.
 
 ```mermaid
 flowchart TD
-  Q[Question] --> RET[Hybrid retrieval]
+  Q[Question] --> RET[Initial hybrid retrieval]
   DB[(Corpus)] --> RET
-  RET --> PAIRS[Question and candidate pairs]
+  RET --> C[Small candidate set]
+  C --> PAIRS[Pair question with each passage]
+  Q --> PAIRS
   PAIRS --> CE[Cross-Encoder]
-  CE --> SCORE[Relevance scores]
+  CE --> SCORE[Pairwise relevance scores]
   SCORE --> SORT[Sort descending]
-  SORT --> TOP[Top passages]
+  SORT --> TOP[Selected passages]
 ```
 
-A Cross-Encoder score is a model score for ranking, not a calibrated probability. Thresholds must be evaluated on representative data.
+A Cross-Encoder score is a model ranking score, not a calibrated probability, factuality score, or guarantee that the passage contains the answer. The project's `-5` rerank threshold is an empirical application setting; it must be re-evaluated when the model, corpus, or retrieval setup changes.
+
+## 8.1 How all four retrieval concepts work together
+
+```mermaid
+flowchart TD
+  Q[User question] --> D[Dense retrieval: semantic vector search]
+  Q --> B[BM25: lexical keyword search]
+  D --> RD[Dense ranked list]
+  B --> RB[BM25 ranked list]
+  RD --> RRF[RRF: fuse rankings]
+  RB --> RRF
+  RRF --> C[Hybrid candidates]
+  C --> CE[Cross-Encoder: jointly score question-passage pairs]
+  CE --> TOP[Top retrieved chunks]
+  TOP --> LLM[Grounded generation]
+```
+
+**Memory aid:** dense retrieval finds semantic matches; BM25 finds lexical matches; RRF combines ranked lists; Cross-Encoder reranks candidate passages using the question and passage together.
 
 ## 9. Single-query and multi-query retrieval
 

@@ -268,3 +268,51 @@ An earlier live request returned HTTP 500 while the Ollama service was paused. R
 ### Project 5 integration boundary
 
 Project 5 runs separately on the Mac host and calls the Docker-published API at `http://127.0.0.1:8000/evaluate`. No second Project 4 Uvicorn process is required. Project 5 authenticates with the `X-Evaluation-Key` header and consumes the answer and exact retrieved evidence. The endpoint exposes data for evaluation; it does not calculate Project 5 metrics.
+
+
+## Retrieval reliability and answer-grounding hardening — 2026-12-23
+
+This section records a new fix branch. The code and regression tests were added, but the updated branch still requires a local test-suite run, Docker rebuild, and the 31-case Project 5 benchmark before these changes can be described as runtime-verified.
+
+### BEN-002: intermittent zero-result multi-query retrieval
+
+**Observed symptom:** the same professional-development reimbursement question sometimes returned three relevant chunks, but a later run returned no chunks on three consecutive attempts. Each failed request returned HTTP 200, selected `multi_query`, completed retrieval without an exception, and logged `document_count=0`. The available request-level logs did not record candidate IDs and rerank scores for each internal stage, so they did not prove which component removed the target chunk.
+
+**Changes added on branch `fix/retrieval-grounding-benchmark`:**
+- Keep the original question in every search set.
+- Treat LLM query expansion as optional; if query generation fails, continue with the original query.
+- Give the Cross-Encoder the original user question instead of another LLM-rewritten query, removing a query-drift source and an extra model call.
+- If multi-query retrieval returns no acceptable results, retry through the existing single-query hybrid retrieval and Cross-Encoder path.
+- Add regression tests for query-generation failure, original-query reranking, empty multi-query results, and threshold-filtered results.
+
+**Verification still required:** demonstrate that BEN-002 returns the expected employee-benefits evidence repeatedly through the live Docker API, and then confirm it in the full benchmark. This fallback reduces failure modes; it does not prove that every query can always be retrieved.
+
+### EXP-008: receipt threshold misread as an expense cap
+
+**Observed symptom:** the answer generator treated the policy's requirement for original receipts above 1,000 INR as though 1,000 INR were the maximum reimbursable amount for one expense. The source document does not specify such a cap.
+
+**Changes added:**
+- Strengthen the system prompt to preserve the relationship between amounts and the conditions they describe.
+- Add a deterministic guard: when a question asks for an expense/claim maximum and the supplied context does not explicitly connect an amount to an expense/claim cap, return an abstention explaining that the receipt threshold is not a reimbursement cap.
+- Add tests proving that the receipt-only context abstains without calling the LLM, while an explicitly stated per-expense cap is allowed through to generation.
+
+**Verification still required:** run the exact EXP-008 question through the live API and the 31-case benchmark. The rule is deliberately narrow and should be reviewed if the policy schema or question types change.
+
+### REMOTE-004: incomplete multi-policy security synthesis
+
+**Observed symptom:** the question expects security requirements drawn from both remote-work and information-security documents, but the previous request configuration returned at most three chunks.
+
+**Changes added:**
+- Increase the final retrieval context window from three to five chunks for both single-query and multi-query paths.
+- Strengthen the generation prompt to address every distinct relevant requirement supplied in context.
+- Add a pipeline test asserting the five-chunk configuration.
+
+**Verification still required:** inspect the live answer and retrieved chunk sources for REMOTE-004, then confirm all expected facts in the benchmark. More chunks improve the chance of evidence coverage but do not themselves prove answer completeness.
+
+### Current verification status
+
+- Regression tests have been added or updated for the three issue areas.
+- The branch has not yet been run locally in the user's Mac environment.
+- The Docker API has not yet been rebuilt with this branch.
+- The Project 5 benchmark has not yet been re-run against this branch.
+- The previously reported 31-case baseline comparison remains historical and must not be presented as the result of these changes.

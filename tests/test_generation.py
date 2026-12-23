@@ -118,3 +118,22 @@ def test_generation_handles_empty_model_response(monkeypatch):
     assert answer == (
         "I couldn't generate a reliable answer from the available context."
     )
+
+
+
+def test_annual_reimbursement_limit_is_not_a_per_expense_cap(monkeypatch):
+    def fail_if_called(**kwargs):
+        raise AssertionError("An annual benefit amount must not be treated as a single-expense cap.")
+
+    monkeypatch.setattr(
+        "app.generation.client.chat.completions.create",
+        fail_if_called,
+    )
+
+    answer = generate_answer(
+        "What is the maximum amount an employee can claim for a single expense?",
+        "Employees are eligible for professional development reimbursement "
+        "up to 20000 INR annually, subject to manager approval.",
+    )
+
+    assert answer == UNSUPPORTED_EXPENSE_CAP_ANSWER

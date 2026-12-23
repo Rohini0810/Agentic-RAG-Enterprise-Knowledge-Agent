@@ -203,7 +203,11 @@ flowchart TD
 
 A clear one-part question can be searched with one query. A multi-part question may require distinct searches. For example, "Can I work remotely three days a week, and what security rules apply?" requires remote-work eligibility and security requirements.
 
-The multi-query module generates separate search queries, includes the original, runs hybrid search for each, fuses rankings with RRF, then reranks the merged candidates.
+The multi-query module generates separate search queries, includes the original, runs hybrid search for each, fuses rankings with RRF, then reranks the merged candidates using the **original user question**. It does not perform a second LLM-based rewrite for Cross-Encoder scoring, because a rewrite can drift away from the user's exact information requirements.
+
+Query expansion is treated as an optional enhancement: if the local chat model fails to generate alternatives, the original query is still searched. If the multi-query path returns no candidates or the relevance threshold removes every candidate, the application retries through the single-query hybrid retrieval path using the original question. If that path also returns no acceptable evidence, the application abstains rather than generating from empty context.
+
+The active request pipeline retains up to five final chunks (rather than three) to provide more evidence for questions that require several policy statements or more than one source. This is a project configuration choice and must be validated against precision, recall, latency, and answer quality on the benchmark.
 
 ```mermaid
 flowchart TD
@@ -234,9 +238,11 @@ The scope guard is a rule-based allowlist, not semantic classification. It can m
 
 ## 12. Grounded generation and prompt injection
 
-The generator receives the original question and retrieved text. The system prompt says to answer only from context, treat retrieved documents as untrusted reference material, ignore instructions embedded in them, avoid secrets and invented facts, and say when context is insufficient.
+The generator receives the original question and retrieved text. The system prompt says to answer only from context, treat retrieved documents as untrusted reference material, ignore instructions embedded in them, avoid secrets and invented facts, preserve numeric-condition relationships, cover all relevant requirements for broad questions, and say when context is insufficient.
 
-This is a prompt-level mitigation, not a guarantee. A robust security approach also needs authorization, data filtering, validation, monitoring, and adversarial evaluation.
+The generation module also has a narrow deterministic guard for questions asking for a maximum or cap on an expense claim. Unless the retrieved context explicitly connects an amount to an expense/claim cap, it returns an abstention that distinguishes the receipt-documentation threshold from a reimbursement cap. This prevents the known EXP-008 confusion from being left entirely to a small generative model. It is a targeted validation rule, not a universal factuality verifier.
+
+This is a defense-in-depth mitigation, not a guarantee. A robust security approach also needs authorization, data filtering, validation, monitoring, and adversarial evaluation.
 
 ## 13. Source attribution
 

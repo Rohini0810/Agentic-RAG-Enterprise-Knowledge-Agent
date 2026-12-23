@@ -146,6 +146,8 @@ agentic-rag-enterprise-knowledge-agent/
 │   ├── test_relevance_filter.py
 │   ├── test_retrieval_router.py
 │   └── test_scope_guard.py
+├── scripts/
+│   └── verify_release.sh
 ├── docs/
 │   ├── architecture.md
 │   ├── code-guide.md
@@ -340,9 +342,9 @@ flowchart TD
 
 ### Multi-query retrieval
 
-For questions with multiple information requirements, the LLM generates alternative search queries. The original question is always included. Each query is searched using hybrid retrieval; the resulting rankings are fused with a second RRF stage, and the merged candidates are reranked with the Cross-Encoder.
+For questions with multiple information requirements, the LLM generates alternative search queries. The original question is always included. Each query is searched using hybrid retrieval; the resulting rankings are fused with a second RRF stage, and the merged candidates are reranked with the Cross-Encoder using the original user question.
 
-Multi-query retrieval can improve coverage but adds model calls, latency, and query-drift risk. The prompts instruct the model to preserve the original meaning and avoid adding requirements.
+Query expansion is optional: when it fails, retrieval continues with the original question. When multi-query retrieval returns no acceptable evidence, the application retries the original question through the single-query retrieval path. The pipeline retains up to five final chunks for broader multi-policy synthesis.
 
 ### Retrieval routing
 
@@ -361,6 +363,9 @@ Its system prompt instructs the model to:
 - Avoid revealing prompts, credentials, or internal instructions.
 - Avoid inventing facts.
 - State when context is insufficient.
+- Preserve numeric-condition relationships and cover all relevant requirements in broad questions.
+
+A deterministic validation guard also prevents a question about the maximum expense-claim amount from interpreting a receipt-documentation threshold as a reimbursement cap. When the context does not explicitly state an expense/claim cap, the generator abstains with that distinction.
 
 The pipeline joins retrieved chunks into context and returns unique source filenames with the answer.
 
@@ -412,7 +417,7 @@ Example successful evaluation response (scores and IDs are illustrative):
 
 The endpoint returns HTTP 404 with `{"detail":"Evaluation endpoint is disabled."}` when the feature flag is off; HTTP 503 with `{"detail":"Evaluation API key is not configured."}` when enabled without a key; and HTTP 401 with `{"detail":"Invalid evaluation API key."}` for a missing or incorrect key. Request validation errors follow FastAPI's normal 422 response.
 
-The endpoint uses the same intent and scope checks as `/ask`. In-scope questions are routed to `single_query` or `multi_query`, then retrieved with dense vector search plus BM25, Reciprocal Rank Fusion, and Cross-Encoder reranking. The pipeline requests 10 candidates, returns up to 3 chunks, and currently applies a rerank-score threshold of `-5`. For multi-query retrieval, it generates alternative queries, includes the original question, and fuses their hybrid rankings before reranking. These settings are implementation details and can change with the pipeline.
+The endpoint uses the same intent and scope checks as `/ask`. In-scope questions are routed to `single_query` or `multi_query`, then retrieved with dense vector search plus BM25, Reciprocal Rank Fusion, and Cross-Encoder reranking. The pipeline requests 10 candidates, retains up to 5 chunks, and currently applies a rerank-score threshold of `-5`. For multi-query retrieval, it generates alternative queries, includes the original question, fuses their hybrid rankings, and reranks against the original question. If no acceptable candidates remain, it retries through single-query retrieval before returning an empty-evidence response. These settings are implementation details and can change with the pipeline.
 
 An internal Project 5 evaluation client can call `/evaluate` and compare its generated answer and retrieved evidence with its own expected answers or labels. The endpoint exposes evidence; it does not itself compute answer-quality metrics or replace the repository's separate source-level retrieval evaluator. Protect access and treat returned chunks as sensitive: the API key is only a basic internal/development safeguard, not production authentication or authorization.
 
@@ -563,9 +568,17 @@ Run from the project root:
 pytest -v
 ```
 
-Tests cover advanced retrieval, API behavior, evaluation metrics, generation, ingestion failure preservation, intent classification, multi-query retrieval, observability, RAG integration, relevance filtering, retrieval routing, and scope validation. The latest reported local test run completed with **61 tests passed**.
+Tests cover advanced retrieval, API behavior, evaluation metrics, generation, ingestion failure preservation, intent classification, multi-query retrieval, observability, RAG integration, relevance filtering, retrieval routing, and scope validation. A previous local run completed with 66 tests passed; the current regression branch adds further tests and must be re-run before its result is reported.
 
-Tests that require live Ollama, a populated ChromaDB collection, or model downloads need those dependencies prepared. Inspect test fixtures and mocks before assuming every test is fully isolated.
+For one consolidated release verification, run:
+
+```bash
+bash scripts/verify_release.sh
+```
+
+The script runs the Project 4 test suite, rebuilds and restarts only the API service, checks BEN-002, EXP-008, and REMOTE-004 through the live evaluation endpoint, then runs the local Project 5 test suite and full 31-case benchmark. It expects Docker, Ollama, the Project 4 `.env` evaluation key, and the local Project 5 checkout. Set `PROJECT5_DIR` when that checkout is in a different location. It does not overwrite the preserved baseline report.
+
+The GitHub Actions workflow also runs the Project 4 pytest suite on pushes and pull requests.
 
 ## 15. Known limitations
 

@@ -262,35 +262,93 @@ See [Docker operations](docs/docker-operations.md) for bind mounts versus named 
 
 ## 7. Retrieval strategy
 
-The project implements multiple retrieval paths.
+The live pipeline uses a staged retrieval process. Each technique has a different responsibility: find candidates, combine rankings, and then refine the ordering.
 
-### Dense retrieval
+### Dense retrieval (embedding / Bi-Encoder-style retrieval)
 
-The query is converted into an embedding using `nomic-embed-text`. ChromaDB compares it with stored vectors and returns nearby candidates. Dense retrieval is useful when a question and source use different wording but express similar meaning.
+The application embeds document chunks during ingestion and embeds the user's question at query time using `nomic-embed-text`. ChromaDB compares the query vector with the stored document vectors and returns nearby candidates.
+
+The query and document are encoded separately, so document embeddings can be computed once and reused for many searches. This is the key operational distinction from a Cross-Encoder, which processes a query and document together. Dense retrieval can bridge paraphrases and related wording, but may be weaker for exact identifiers, rare terms, or details poorly represented by the embedding model.
 
 ### Sparse retrieval with BM25
 
-BM25 ranks chunks using token overlap, term importance, and document-length normalization. It is useful for exact policy terms, names, identifiers, and wording.
+BM25 (`rank-bm25` / `BM25Okapi` in this project) is a lexical, keyword-based ranking algorithm. It does not generate embeddings. It scores chunks using three main ideas:
+
+- **Term frequency (TF):** how often a query term appears in a chunk. The benefit saturates; repeating a word many times does not increase the score linearly.
+- **Inverse document frequency (IDF):** how distinctive a term is across the corpus. Rare terms such as a specific policy topic can be more informative than common terms such as "employee".
+- **Document-length normalization:** adjusts for chunk length so longer text does not receive an automatic advantage simply because it contains more words.
+
+BM25 is useful for exact policy wording, names, acronyms, numbers, and identifiers. It can miss semantically related passages when they share few query tokens. Its scores are lexical ranking scores, not probabilities.
 
 ### Hybrid retrieval
 
-The hybrid retriever runs dense search and BM25 search, then combines rankings with Reciprocal Rank Fusion. RRF uses rank positions rather than adding raw scores from different scales.
+The application runs dense vector search and BM25 search for the same query. These methods produce different kinds of scores and have complementary strengths:
+
+| Technique | What it compares | Main strength | Typical weakness |
+|---|---|---|---|
+| Dense retrieval | Separately generated query and document embeddings | Semantic similarity and paraphrases | Exact rare terms or identifiers can be missed |
+| BM25 sparse retrieval | Query tokens against document tokens | Exact terminology, names, numbers, and acronyms | Limited understanding of synonyms and paraphrases |
+
+The two result lists are not directly combined by adding their raw scores because those scores have different scales. Instead, the project uses Reciprocal Rank Fusion (RRF).
+
+### Reciprocal Rank Fusion (RRF)
+
+RRF combines ranked result lists using each document's rank position rather than its original dense or BM25 score:
+
+`RRF(document) = sum over rankings of 1 / (c + rank(document))`
+
+In this project, the RRF smoothing constant is `c = 60`. A document appearing near the top of several lists receives a larger combined score. RRF is a rank-fusion algorithm: it does not read document text, calculate semantic similarity, or determine answer correctness. Its scores are ranking values, not probabilities.
+
+There are two RRF stages in the current implementation:
+
+1. Inside `hybrid_search()`, RRF combines the dense ranking and BM25 ranking for one query.
+2. Inside `multi_query_retrieve()`, RRF combines the hybrid rankings produced for the original question and its generated alternative queries.
 
 ### Cross-Encoder reranking
 
-A Cross-Encoder evaluates each question–passage pair and produces a score used to sort candidates. The current model is `cross-encoder/ms-marco-MiniLM-L-6-v2`.
+After initial retrieval and rank fusion, a Cross-Encoder evaluates each query–passage pair jointly. The current model is `cross-encoder/ms-marco-MiniLM-L-6-v2`.
 
-A Cross-Encoder score is not a calibrated probability.
+Unlike embedding retrieval, it does not compare two independently stored vectors. The question and candidate passage are passed together through the model, allowing token-level interactions between the question and passage to influence the relevance score.
+
+Cross-Encoder inference is more expensive than searching precomputed document embeddings, so this project applies it to a smaller candidate set rather than the entire corpus. The resulting scores are used to sort candidates; they are not calibrated probabilities and do not prove that a passage contains a correct answer.
+
+### How the stages fit together
+
+```mermaid
+flowchart TD
+    Q[User question] --> D[Dense vector search]
+    Q --> B[BM25 keyword search]
+    D --> RD[Dense ranked list]
+    B --> RB[BM25 ranked list]
+    RD --> R1[RRF: combine dense and BM25 rankings]
+    RB --> R1
+    R1 --> C[Hybrid candidate chunks]
+    C --> CE[Cross-Encoder: score each question-passage pair]
+    CE --> SORT[Sort by Cross-Encoder score]
+    SORT --> TOP[Select top chunks]
+    TOP --> GEN[Grounded answer generation]
+```
+
+| Concept | Primary job | Input | Output |
+|---|---|---|---|
+| Dense retrieval | Find semantically similar candidates | Query embedding + stored document embeddings | Vector-similarity ranking |
+| BM25 | Find lexical matches | Query tokens + indexed document tokens | Keyword ranking |
+| RRF | Combine ranked lists | Ranked document IDs | Fused ranking score |
+| Cross-Encoder | Refine candidate ordering | Query and each candidate passage together | Pairwise relevance score |
+
+**In one sentence:** dense retrieval finds semantic matches, BM25 finds lexical matches, RRF combines their rankings, and a Cross-Encoder reranks the resulting candidates more precisely.
 
 ### Multi-query retrieval
 
-For questions with multiple information requirements, the LLM generates alternative search queries. The original question is included, each query is searched with hybrid retrieval, ranked lists are fused with RRF, and candidates are reranked.
+For questions with multiple information requirements, the LLM generates alternative search queries. The original question is always included. Each query is searched using hybrid retrieval; the resulting rankings are fused with a second RRF stage, and the merged candidates are reranked with the Cross-Encoder.
+
+Multi-query retrieval can improve coverage but adds model calls, latency, and query-drift risk. The prompts instruct the model to preserve the original meaning and avoid adding requirements.
 
 ### Retrieval routing
 
-The retrieval router asks the LLM to choose `single_query` or `multi_query`. Invalid or unsupported responses fall back to multi-query retrieval.
+The retrieval router asks the LLM to choose `single_query` or `multi_query`. Invalid or unsupported responses fall back to multi-query retrieval. The router selects a retrieval path; it does not generate the final answer.
 
-See [Concepts](docs/concepts.md) for explanations and trade-offs.
+For definitions, formulas, implementation details, and trade-offs, see [Concepts and Engineering Decisions](docs/concepts.md).
 
 ## 8. Grounded generation and source attribution
 

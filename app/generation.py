@@ -62,21 +62,21 @@ def _asks_for_expense_claim_cap(question: str) -> bool:
 
 
 def _context_states_expense_claim_cap(context: str) -> bool:
-    """Require an explicit link between an amount and an expense/claim cap."""
-    patterns = (
-        r"\b(?:max(?:imum)?|cap|limit)\b.{0,60}\b"
-        r"(?:expense|expenses|claim|claims|reimburse(?:ment|ments)?)\b",
-        r"\b(?:expense|expenses|claim|claims|reimburse(?:ment|ments)?)\b"
-        r".{0,60}\b(?:max(?:imum)?|cap|limit)\b",
-        r"\b(?:expense|claim)\b.{0,50}"
-        r"\b(?:up to|not exceed|cannot exceed|limited to|capped at)\b",
-        r"\b(?:up to|not exceed|cannot exceed|limited to|capped at)\b"
-        r".{0,50}\b(?:per expense|per claim|single expense)\b",
+    """Require an explicit per-item relationship, not an annual benefit limit."""
+    text = context.lower()
+    has_per_item_scope = bool(
+        re.search(
+            r"\b(?:per[- ]expense|per[- ]claim|single expense|individual expense|expense claim)\b",
+            text,
+        )
     )
-    return any(
-        re.search(pattern, context, flags=re.IGNORECASE | re.DOTALL)
-        for pattern in patterns
+    has_cap_language = bool(
+        re.search(
+            r"\b(?:max(?:imum)?|cap(?:ped)?|limit(?:ed)?|up to|not exceed|cannot exceed)\b",
+            text,
+        )
     )
+    return has_per_item_scope and has_cap_language
 
 
 def generate_answer(question: str, context: str) -> str:

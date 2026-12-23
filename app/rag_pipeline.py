@@ -193,7 +193,7 @@ def process_question(
             results = multi_query_retrieve(
                 question=question,
                 candidate_count=10,
-                top_k=3,
+                top_k=5,
                 score_threshold=-5,
             )
 

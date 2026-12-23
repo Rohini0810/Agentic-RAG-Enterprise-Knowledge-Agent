@@ -43,14 +43,15 @@ Loads `cross-encoder/ms-marco-MiniLM-L-6-v2` through Sentence Transformers. `rer
 Single-query advanced path: hybrid candidate retrieval, Cross-Encoder reranking, optional score filtering, and top-K selection. Called when the router chooses `single_query`.
 
 ### `app/query_rewriting.py`
-Contains `rewrite_query()`, a standalone LLM-based query rewrite utility. It is not called by the active RAG pipeline. The multi-query module has its own query generation and reranking-query preparation.
+Contains `rewrite_query()`, a standalone LLM-based query rewrite utility. It is not called by the active RAG pipeline.
 
 ### `app/multi_query_retrieval.py`
-- `generate_multiple_queries()`: asks the local chat model for distinct search queries.
-- `create_reranking_query()`: prepares a query for Cross-Encoder scoring.
-- `multi_query_retrieve()`: includes the original question, retrieves for each query using hybrid search, fuses rankings with RRF, reranks candidates, and returns final results.
+- `generate_multiple_queries()`: asks the local chat model for distinct search queries. If expansion fails, retrieval continues with the original question.
+- `multi_query_retrieve()`: always includes the original question, retrieves each query using hybrid search, fuses rankings with RRF, and reranks candidates against the original user question.
+- If query expansion or multi-query ranking produces no accepted results, the module retries through `advanced_retrieve()` with the original question.
+- The Cross-Encoder receives the original question directly. A second LLM-based reranking-query rewrite is deliberately excluded to avoid query drift.
 
-It adds coverage for multi-part questions at the cost of extra model calls and retrieval work.
+It adds coverage for multi-part questions while retaining a deterministic single-query recovery path.
 
 ### `app/retrieval_router.py`
 Asks the local LLM to choose `single_query` or `multi_query`. It parses and validates JSON. Invalid or unsupported output falls back to multi-query. It selects a retrieval path; it does not generate the final answer or execute arbitrary tools.
@@ -62,10 +63,10 @@ Rule-based classification into invalid, greeting, or knowledge query. Greetings 
 Checks for configured enterprise keywords using regular-expression word boundaries. It is a lightweight domain filter, not semantic classification or authorization. It can miss paraphrases and can accept unrelated questions containing a supported keyword.
 
 ### `app/generation.py`
-Creates an OpenAI-compatible client pointed at Ollama. `generate_answer(question, context)` sends the question and retrieved context to Qwen with a system prompt instructing it to answer only from context, treat context as untrusted, ignore embedded instructions, avoid secrets and unsupported facts, and say when context is insufficient.
+Creates an OpenAI-compatible client pointed at Ollama. `generate_answer(question, context)` sends the question and retrieved context to Qwen with a system prompt instructing it to answer only from context, treat context as untrusted, ignore embedded instructions, avoid secrets and unsupported facts, preserve numeric-condition relationships, and cover all relevant requirements. A deterministic guard abstains when a question asks for an expense-claim cap but the supplied context does not explicitly state one; this prevents a receipt threshold from being misrepresented as a reimbursement limit.
 
 ### `app/rag_pipeline.py`
-Central orchestration. `ask_question()` creates or reuses a request ID, logs start/completion/failure, measures total duration, and calls `process_question()`. The latter handles intent, scope, retrieval routing, retrieval, context construction, generation, and source extraction. Returns `{"answer": ..., "sources": [...]}`.
+Central orchestration. `ask_question()` creates or reuses a request ID, logs start/completion/failure, measures total duration, and calls `process_question()`. The latter handles intent, scope, retrieval routing, retrieval, context construction, generation, and source extraction. Both retrieval paths now retain up to five reranked chunks for broader policy coverage and synthesis. Returns `{"answer": ..., "sources": [...]}`.
 
 ### `app/observability.py`
 Configures console and rotating-file logging. `generate_request_id()` creates a UUID. `log_event(event, request_id, level, **metadata)` emits key-value events. `track_duration()` is a context manager using `time.perf_counter()` to log success or failure duration. Rotation is 1 MB with five backups.
